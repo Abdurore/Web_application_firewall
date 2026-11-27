@@ -1,0 +1,9 @@
+{
+  "name": "sentinel-demo-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "INTENTIONALLY VULNERABLE demo target. Never expose publicly.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^4.21.2" }
+}
