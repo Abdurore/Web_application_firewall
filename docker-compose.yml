@@ -1,0 +1,57 @@
+# One command: docker compose up --build
+# Only the gateway is published, and only on localhost. The demo site is deliberately
+# vulnerable and is reachable ONLY from inside the Compose network. Postgres and Redis
+# have no host ports (nothing uses them until weeks 3-5).
+services:
+  gateway:
+    build: ./gateway
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      WAF_MODE: ${WAF_MODE:-block}
+      WAF_THRESHOLD: ${WAF_THRESHOLD:-5}
+      WAF_RULES_FILE: /app/rules.yaml
+      UPSTREAM_URL: http://demo-site:3000
+      PROXY_ADDR: ":8080"
+    volumes:
+      - ./gateway/rules.yaml:/app/rules.yaml:ro # edit on the host -> hot reload
+    depends_on:
+      - demo-site
+    networks: [sentinel]
+
+  demo-site:
+    build: ./demo-site
+    expose:
+      - "3000" # internal only. NEVER add a ports: mapping here.
+    networks: [sentinel]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sentinel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-sentinel}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [sentinel]
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [sentinel]
+
+volumes:
+  pgdata:
+
+networks:
+  sentinel:
+    driver: bridge
