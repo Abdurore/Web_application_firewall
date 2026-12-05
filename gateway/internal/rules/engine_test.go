@@ -154,3 +154,38 @@ func TestParseRejectsBadRules(t *testing.T) {
 		}
 	}
 }
+
+// realisticClean: ~30 inputs real users send. All must stay below the threshold.
+// TestRealisticCleanInputs logs any that score 3-4 so rules can be tuned on purpose.
+var realisticClean = []string{
+	// names
+	"O'Brien", "D'Souza", "O'Neil-Smith", "Dell'Acqua", "Ngozi O'Connor-Adebayo",
+	// everyday sentences with SQL/HTML words
+	"please select your size", "select a seat from the map", "drop me a line",
+	"union jack flag for sale", "the script for act 2", "update: delivery delayed",
+	"delete old photos from my phone", "insert coin to continue", "where is the table and chairs set",
+	"rock 'n' roll", "can't login, it's broken", "1=1 is true in maths", "x or y = 2",
+	"is 2+2=4 or 5?", "<3 thanks!", "5 < 10 and 10 > 5", "Q&A session at 3pm",
+	"C:\\ drive full?", "50% off & free shipping", "my email: jane.doe@example.com",
+	// URL passed as a query value (common in redirects / share links)
+	"https://example.com/products?id=42&ref=home",
+	"next=/account/settings",
+	// forum post with a code snippet in plain text
+	"how do I fix this? if (a < b) { return a; } else { return b; }",
+	"In SQL you write SELECT name FROM users WHERE id = 1, right?",
+	"my python: for i in range(10): print(i)",
+	"use the onclick handler in react",
+	"file path is docs/guide/intro.md",
+}
+
+func TestRealisticCleanInputs(t *testing.T) {
+	rs := load(t)
+	for _, in := range realisticClean {
+		v := rs.Evaluate([]Input{{Location: "query", Value: in}})
+		if v.Score >= threshold {
+			t.Errorf("clean input %q blocked: score %d %v", in, v.Score, v.Matches)
+		} else if v.Score >= 3 {
+			t.Logf("BORDERLINE score=%d %v: %q", v.Score, v.Matches, in)
+		}
+	}
+}
