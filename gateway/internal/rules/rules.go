@@ -40,6 +40,11 @@ func Parse(data []byte) (*RuleSet, error) {
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("parse yaml: %w", err)
 	}
+	// An empty or half-written file parses as "zero rules" without error. Accepting it
+	// would silently switch protection off, so it is an error.
+	if len(f.Rules) == 0 {
+		return nil, fmt.Errorf("rules file defines no rules")
+	}
 	seen := map[string]bool{}
 	for _, r := range f.Rules {
 		if r.ID == "" || r.Pattern == "" {

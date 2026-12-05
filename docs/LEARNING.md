@@ -28,6 +28,7 @@ Limits to be honest about: decoding is capped at 5 rounds (stops decode bombs), 
 - *Lowercase = private*: `re` (lowercase) is invisible outside the package; `Rule` (uppercase) is exported.
 - *Maps as sets*: `map[string]bool` tracks which rules already matched so a rule counts once per request.
 - *Goroutines, `time.Ticker`, `context`*: `Holder.Watch` runs in its own goroutine, checks the file's modification time every 2 s, and stops when its `context` is cancelled.
+- *Partial writes (a bug CI caught)*: saving a file is not instant. `os.WriteFile` and many editors first truncate the file to 0 bytes, then write. If the watcher reads in that gap it sees an empty file, and empty YAML parses as "zero rules" without error, which would silently switch the WAF off. Fix: a file with no rules is an error, so the old rules stay. Second lesson: the watcher must remember the file's state from the moment the rules were loaded, not from when the watcher goroutine starts, or a change made in between is missed. (Goroutines start "soon", not "now".)
 - *`atomic.Pointer`*: the active rule set is swapped in one atomic step, so a request mid-flight never sees half-old, half-new rules and we need no locks. An invalid reload is rejected and the old set kept.
 
 ## `internal/requestid`

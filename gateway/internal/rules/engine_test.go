@@ -145,6 +145,8 @@ func TestParseRejectsBadRules(t *testing.T) {
 		"zero score": "rules:\n  - {id: a, pattern: 'x', score: 0}",
 		"bad target": "rules:\n  - {id: a, pattern: 'x', score: 1, targets: [cookie]}",
 		"bad yaml":   "rules: [",
+		"empty file": "",
+		"no rules":   "rules: []",
 	}
 	for name, y := range bad {
 		if _, err := Parse([]byte(y)); err == nil {

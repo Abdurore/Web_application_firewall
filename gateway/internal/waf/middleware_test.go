@@ -189,11 +189,13 @@ func TestHotReloadChangesBehaviour(t *testing.T) {
 	os.WriteFile(path, []byte(v2+"# changed\n"), 0o600)
 	waitFor(t, func() bool { return blocked("banana") && !blocked("forbidden") })
 
-	// An invalid file must be rejected and the old rules kept.
-	os.WriteFile(path, []byte("rules: ["), 0o600)
-	time.Sleep(100 * time.Millisecond)
-	if !blocked("banana") {
-		t.Error("invalid reload replaced good rules")
+	// Invalid and empty files (e.g. caught mid-write) must be rejected and the old rules kept.
+	for _, bad := range []string{"rules: [", "", "rules: []"} {
+		os.WriteFile(path, []byte(bad), 0o600)
+		time.Sleep(100 * time.Millisecond)
+		if !blocked("banana") {
+			t.Errorf("reload of %q replaced good rules", bad)
+		}
 	}
 }
 
