@@ -1,0 +1,113 @@
+# Sentinel rules. Patterns run against NORMALISED text (decoded, lowercase, comments
+# stripped, whitespace collapsed), so write them in lowercase. Go regexp = RE2 (no
+# backreferences/lookahead; linear time, so no ReDoS).
+# score: points added when the rule matches. The request is blocked when total >= threshold.
+# targets (optional): any of path, query, body, header. Omit for all.
+rules:
+  # ---------------- SQL injection ----------------
+  - id: sqli-001
+    name: Quote-based tautology (' or 1=1)
+    category: sqli
+    pattern: '[''"]\s*(or|and)\s+[''"]?\w+[''"]?\s*(=|like)\s*[''"]?\w+'
+    score: 5
+    enabled: true
+  - id: sqli-002
+    name: Numeric tautology (or 1=1)
+    category: sqli
+    pattern: '\b(or|and)\s+\d+\s*=\s*\d+'
+    score: 4
+    enabled: true
+  - id: sqli-003
+    name: UNION SELECT
+    category: sqli
+    pattern: 'union\s*(all\s*|distinct\s*)?select\b'
+    score: 5
+    enabled: true
+  - id: sqli-004
+    name: Stacked query
+    category: sqli
+    pattern: ';\s*(drop|alter|truncate)\s+(table|database)|;\s*(delete\s+from|insert\s+into|update\s+\w+\s+set|shutdown)'
+    score: 5
+    enabled: true
+  - id: sqli-005
+    name: Quote followed by SQL comment
+    category: sqli
+    pattern: '''\s*--'
+    score: 3
+    enabled: true
+  - id: sqli-006
+    name: Time-based blind injection
+    category: sqli
+    pattern: '\b(sleep|benchmark|pg_sleep)\s*\(\s*\d|waitfor\s+delay\s+'''
+    score: 5
+    enabled: true
+  - id: sqli-007
+    name: SELECT ... FROM shape (weak signal)
+    category: sqli
+    pattern: 'select\s+[\w*,\s()]+\s+from\s+\w+'
+    score: 3
+    enabled: true
+  - id: sqli-008
+    name: Schema probing
+    category: sqli
+    pattern: 'information_schema|sqlite_master|pg_catalog|mysql\.user'
+    score: 4
+    enabled: true
+
+  # ---------------- Cross-site scripting ----------------
+  - id: xss-001
+    name: Script tag
+    category: xss
+    pattern: '<\s*script'
+    score: 5
+    enabled: true
+  - id: xss-002
+    name: Event-handler attribute inside a tag
+    category: xss
+    pattern: '<\s*[a-z][^>]*[\s/"''`]on[a-z]+\s*='
+    score: 5
+    enabled: true
+  - id: xss-003
+    name: "javascript: URL with a call"
+    category: xss
+    pattern: 'javascript\s*:\s*[\w.]*\('
+    score: 5
+    enabled: true
+  - id: xss-004
+    name: Embedding tags (iframe/object/embed/svg/math)
+    category: xss
+    pattern: '<\s*(iframe|object|embed|svg|math)\b'
+    score: 4
+    enabled: true
+  - id: xss-005
+    name: Dangerous JS sinks (weak signal)
+    category: xss
+    pattern: 'document\.(cookie|write|location)|\beval\s*\(|\balert\s*\('
+    score: 3
+    enabled: true
+
+  # ---------------- Path traversal ----------------
+  - id: pt-001
+    name: Directory traversal (../)
+    category: path-traversal
+    pattern: '\.\./'
+    score: 5
+    enabled: true
+  - id: pt-002
+    name: Sensitive Unix files
+    category: path-traversal
+    pattern: '/etc/(passwd|shadow|hosts)|/proc/self'
+    score: 5
+    enabled: true
+  - id: pt-003
+    name: Sensitive Windows files
+    category: path-traversal
+    pattern: '\b(win\.ini|boot\.ini)\b|c:/windows'
+    score: 5
+    enabled: true
+  - id: pt-004
+    name: Hidden/secret files
+    category: path-traversal
+    pattern: '(^|/)\.(env|git|htaccess|ssh)(/|$)|id_rsa'
+    score: 4
+    enabled: true
