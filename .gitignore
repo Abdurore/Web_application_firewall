@@ -1,0 +1,10 @@
+.env
+*.log
+node_modules/
+dist/
+coverage/
+.DS_Store
+gateway/bin/
+gateway/gateway
+__pycache__/
+.venv/
