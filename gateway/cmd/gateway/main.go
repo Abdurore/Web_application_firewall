@@ -12,10 +12,17 @@ import (
 	"time"
 
 	"github.com/abdurore/web_application_firewall/gateway/internal/config"
+	"github.com/abdurore/web_application_firewall/gateway/internal/events"
 	"github.com/abdurore/web_application_firewall/gateway/internal/requestid"
 	"github.com/abdurore/web_application_firewall/gateway/internal/rules"
 	"github.com/abdurore/web_application_firewall/gateway/internal/waf"
 )
+
+// logOnlySink drops events (they are already in the JSON log). Replaced by the
+// database recorder in the next step.
+type logOnlySink struct{}
+
+func (logOnlySink) Record(events.Event) {}
 
 func main() {
 	// JSON logs to stdout: one object per line, easy for Docker and later the dashboard.
@@ -54,7 +61,7 @@ func main() {
 	}
 
 	handler := requestid.Middleware(
-		waf.Middleware(proxy, waf.Settings{Mode: cfg.Mode, Threshold: cfg.Threshold, MaxBody: cfg.MaxBody}, holder, log))
+		waf.Middleware(proxy, waf.Settings{Mode: cfg.Mode, Threshold: cfg.Threshold, MaxBody: cfg.MaxBody}, holder, log, logOnlySink{}))
 
 	srv := &http.Server{
 		Addr:              cfg.ProxyAddr,

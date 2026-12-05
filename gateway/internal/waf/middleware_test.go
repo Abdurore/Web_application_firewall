@@ -10,15 +10,44 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/abdurore/web_application_firewall/gateway/internal/events"
 	"github.com/abdurore/web_application_firewall/gateway/internal/requestid"
 	"github.com/abdurore/web_application_firewall/gateway/internal/rules"
 )
 
+// sliceSink collects events in memory for assertions.
+type sliceSink struct {
+	mu  sync.Mutex
+	evs []events.Event
+}
+
+func (s *sliceSink) Record(ev events.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.evs = append(s.evs, ev)
+}
+
+func (s *sliceSink) last(t *testing.T) events.Event {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.evs) == 0 {
+		t.Fatal("no events recorded")
+	}
+	return s.evs[len(s.evs)-1]
+}
+
 // setup builds: requestid -> waf -> fake upstream. The upstream echoes the body it received.
 func setup(t *testing.T, mode string, logBuf *bytes.Buffer) (http.Handler, *int) {
+	h, hits, _ := setupWithSink(t, mode, logBuf)
+	return h, hits
+}
+
+func setupWithSink(t *testing.T, mode string, logBuf *bytes.Buffer) (http.Handler, *int, *sliceSink) {
 	t.Helper()
 	holder, err := rules.NewHolder("../../rules.yaml")
 	if err != nil {
@@ -31,8 +60,9 @@ func setup(t *testing.T, mode string, logBuf *bytes.Buffer) (http.Handler, *int)
 		w.Write([]byte("upstream:" + string(b)))
 	})
 	log := slog.New(slog.NewJSONHandler(logBuf, nil))
-	h := requestid.Middleware(Middleware(upstream, Settings{Mode: mode, Threshold: 5, MaxBody: 1 << 20}, holder, log))
-	return h, &hits
+	sink := &sliceSink{}
+	h := requestid.Middleware(Middleware(upstream, Settings{Mode: mode, Threshold: 5, MaxBody: 1 << 20}, holder, log, sink))
+	return h, &hits, sink
 }
 
 func do(h http.Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -71,7 +101,7 @@ func TestBlocksAttacksInBlockMode(t *testing.T) {
 	if *hits != 0 {
 		t.Errorf("upstream got %d blocked requests", *hits)
 	}
-	if !strings.Contains(logs.String(), `"action":"block"`) {
+	if !strings.Contains(logs.String(), `"action":"blocked"`) {
 		t.Error("block events not logged")
 	}
 }
@@ -130,7 +160,7 @@ func TestOversizedBodyRejectedEvenInDetectMode(t *testing.T) {
 	if *hits != 0 {
 		t.Error("oversized body reached upstream")
 	}
-	if !strings.Contains(logs.String(), "body-too-large") || !strings.Contains(logs.String(), `"action":"block"`) {
+	if !strings.Contains(logs.String(), `"action":"blocked_oversize"`) {
 		t.Error("oversized body not logged as blocked")
 	}
 }
@@ -208,4 +238,85 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("condition not met in time")
+}
+
+func TestEventFieldsAndExcerpt(t *testing.T) {
+	var logs bytes.Buffer
+	h, _, sink := setupWithSink(t, "block", &logs)
+
+	do(h, "GET", "/search?page=2&q=%3Cscript%3Ealert(1)%3C%2Fscript%3E", "")
+	ev := sink.last(t)
+	if ev.Action != events.ActionBlocked || ev.Score < 5 || ev.Path != "/search" || ev.Method != "GET" {
+		t.Errorf("unexpected event: %+v", ev)
+	}
+	if ev.Excerpt != "q=%3Cscript%3Ealert(1)%3C%2Fscript%3E" {
+		t.Errorf("excerpt should be just the bad parameter, got %q", ev.Excerpt)
+	}
+	if len(ev.Categories) != 1 || ev.Categories[0] != "xss" {
+		t.Errorf("categories = %v", ev.Categories)
+	}
+
+	do(h, "GET", "/search?q=hello", "")
+	if ev := sink.last(t); ev.Action != events.ActionAllowed || ev.UpstreamStatus != 200 || ev.MatchedRuleIDs == nil {
+		t.Errorf("clean event wrong: %+v", ev)
+	}
+}
+
+func TestExcerptNeverStoresSecrets(t *testing.T) {
+	var logs bytes.Buffer
+	h, _, sink := setupWithSink(t, "detect", &logs)
+
+	// Attack in the body: excerpt must not contain the body.
+	do(h, "POST", "/login", "username=admin&password=hunter2%27+OR+1%3D1--")
+	if ev := sink.last(t); ev.Excerpt != "[request body]" {
+		t.Errorf("body leaked into excerpt: %q", ev.Excerpt)
+	}
+
+	// Attack in a cookie: only the cookie name.
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Cookie", "theme=dark; sid=abc<script>alert(1)</script>")
+	req.Header.Set("Authorization", "Bearer supersecret")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if ev := sink.last(t); ev.Excerpt != "cookie: sid" {
+		t.Errorf("cookie excerpt = %q, want %q", ev.Excerpt, "cookie: sid")
+	}
+
+	// Attack in a password query parameter: name kept, value redacted.
+	do(h, "GET", "/login?user=bob&password=x%27+OR+1%3D1--", "")
+	if ev := sink.last(t); ev.Excerpt != "password=[redacted]" {
+		t.Errorf("password excerpt = %q", ev.Excerpt)
+	}
+
+	for _, secret := range []string{"hunter2", "supersecret", "abc<script>"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("logs contain secret %q", secret)
+		}
+	}
+}
+
+func TestTruncateIsRuneSafe(t *testing.T) {
+	s := strings.Repeat("é", 300) // 2 bytes per character
+	got := truncate(s, 256)
+	if !strings.HasSuffix(got, "...") || len([]rune(strings.TrimSuffix(got, "..."))) != 256 {
+		t.Errorf("bad truncation, %d runes", len([]rune(got)))
+	}
+	if truncate("short", 256) != "short" {
+		t.Error("short string changed")
+	}
+	if got := truncate("ok\xff\xfe", 10); !strings.Contains(got, "ok") {
+		t.Errorf("invalid utf-8 not handled: %q", got)
+	}
+}
+
+func TestCookieWithOddCharactersIsStillInspected(t *testing.T) {
+	var logs bytes.Buffer
+	h, hits := setup(t, "block", &logs)
+	req := httptest.NewRequest("GET", "/", nil)
+	// Quotes and spaces make this an invalid cookie for r.Cookies(), which would drop it.
+	req.Header.Set("Cookie", `x="' OR '1'='1"`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || *hits != 0 {
+		t.Errorf("malformed-cookie attack passed: %d", rec.Code)
+	}
 }
