@@ -175,3 +175,29 @@ Once at startup (after migrations) and then daily, it deletes events older than 
 - **Integration tests** (`//go:build integration`) run against a real Postgres: `DATABASE_URL=... go test -tags integration ./internal/store`. CI starts a Postgres service container for them. A *build tag* means the file is only compiled when you ask for it, so `go test ./...` stays fast and needs no database.
 - **Race detector** (`-race`) runs on everything, since the recorder and hub are all about goroutines.
 - SSE tests use `httptest.NewServer` (a real local HTTP server) because streaming needs a real connection.
+
+---
+
+# Session 3: closing the login-bypass gap
+
+## Why the bypasses slipped through
+Five textbook login bypasses passed the WAF, in every encoding:
+- `admin'--`, `admin' --`: rule `sqli-005` matched them but was worth only 3 points, below the threshold of 5. It was scored as a "weak signal", yet on its own it is a complete attack: the quote closes the username string and `--` comments out the password check.
+- `admin' #`, `admin'/*`: `sqli-005` only knew `--`. MySQL uses `#` for comments and every SQL database accepts `/* ...` (SQLite even allows an unclosed one).
+- `' or ''='`: `sqli-001` required letters or digits on both sides of `=` (`\w+`), but `''` is an empty string, so `'' = ''` (always true) didn't match.
+- `') or ('1'='1`: `sqli-001` required `or` right after the quote. Apps that wrap input in brackets (`WHERE (user = '...')`) are attacked with `')` first, so the rule never saw the shape it expected.
+
+Lesson: rules were written from examples of attacks, not from *how the attack works*. The fix describes the mechanism: "a quote, then (optional brackets), then OR/AND, then any literal = anything" and "a quote, then a comment marker".
+
+Encoding never helped the attacker here: `%27` and `%2527` scored the same as `'`, because normalisation decodes repeatedly before any rule runs.
+
+## Tightening vs widening: the false-positive trade-off
+Raising `sqli-005` to 5 makes it decisive, so its pattern was tightened at the same time: the comment marker must come **directly** after the quote (spaces allowed). That keeps `O'Brien -- manager` at 0, because after that quote comes `B`, not `--`. It still blocks the prose `the word 'cool' -- meaning`, where a closing quote is followed by `--`. The README's "Known limitations" lists the measured cases. Always measure both sides: every rule change runs against the attack corpus *and* the clean corpus.
+
+## Go concept: `_test.go` files are private to their package
+The bypass list is used by tests in two packages (`rules` and `waf`). A variable declared in `engine_test.go` is invisible to `middleware_test.go` because test files are only compiled into their own package's test binary. So the corpus lives in a normal package, `internal/payloads`, which any package (and later the attack lab) can import.
+
+## End-to-end vs unit tests
+- `TestLoginBypassesAreBlocked` (rules): fast, checks the score of every variant.
+- `TestLoginBypassesBlockedEndToEnd` (waf): the full middleware with a fake upstream; proves the request never reaches the site.
+- `scripts/e2e-login-bypass.sh` (CI job `e2e`): the real gateway in front of the real demo site. It also sends each payload straight to the demo site to show which ones *actually* log in, proving the WAF stops real attacks, not just scary-looking strings.

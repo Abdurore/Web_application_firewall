@@ -41,7 +41,7 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 - Admin API: `127.0.0.1:9090`, bearer token (24+ chars, constant-time compare), CORS for `DASHBOARD_ORIGIN` only, JSON errors that never leak internals.
 - Live stream is SSE. The dashboard must read it with `fetch()` + stream reader (EventSource can't send the token header; no tokens in URLs).
 - Migrations: plain SQL embedded with `go:embed`, advisory lock, one transaction per file. Never edit an applied migration; add a new numbered file.
-- Known rule gap to tune deliberately: `admin'--` (comment-based login bypass) scores only 3 (`sqli-005`) and passes.
+- Login bypass fix (session 3): `sqli-005` = quote immediately followed by `--`, `#` or `/*`, score 5; `sqli-001` also matches empty-string literals and parentheses (`' or ''='`, `') or ('1'='1`). Accepted cost: prose with a closing quote then `--`/`#` is blocked (see README "Known limitations"). Shared test corpus lives in `internal/payloads`; `scripts/e2e-login-bypass.sh` runs it against the real demo site in CI.
 
 ## Safety guardrails (non-negotiable)
 - The demo site and gateway bind to localhost / the Docker network only. Never expose the vulnerable demo site publicly (no host port mapping for it in Compose).
