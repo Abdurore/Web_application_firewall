@@ -6,9 +6,13 @@
 rules:
   # ---------------- SQL injection ----------------
   - id: sqli-001
+    # Close the string, then add an always-true condition:  ' or '1'='1   admin' or 1=1
+    # Also covers: empty string literals  (' or ''=')  and parentheses around the
+    # condition  (') or ('1'='1)  used when the app wraps input in brackets.
+    # Operand = a quoted literal (may be empty) or a word/number.
     name: Quote-based tautology (' or 1=1)
     category: sqli
-    pattern: '[''"]\s*(or|and)\s+[''"]?\w+[''"]?\s*(=|like)\s*[''"]?\w+'
+    pattern: '[''"]\s*\)*\s*(or|and)\s+\(*\s*([''"][^''"]*[''"]|\w+)\s*(=|like)\s*\(*\s*([''"]|\w)'
     score: 5
     enabled: true
   - id: sqli-002

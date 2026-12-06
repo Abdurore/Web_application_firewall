@@ -2,6 +2,8 @@ package rules
 
 import (
 	"testing"
+
+	"github.com/abdurore/web_application_firewall/gateway/internal/payloads"
 )
 
 const rulesPath = "../../rules.yaml"
@@ -18,7 +20,7 @@ func load(t *testing.T) *RuleSet {
 // attacks: for EVERY rule id, strings that rule must match (raw, un-normalised input,
 // including encoded variants). TestEveryRuleHasAttackCases fails if a rule has no entry.
 var attacks = map[string][]string{
-	"sqli-001": {"' OR '1'='1", "admin' or 1=1--", "x\" AND \"a\"=\"a", "%27%20OR%20%271%27%3D%271"},
+	"sqli-001": {"' OR '1'='1", "admin' or 1=1--", "x\" AND \"a\"=\"a", "%27%20OR%20%271%27%3D%271", "' or ''='", "') or ('1'='1", "')) OR (('a'='a"},
 	"sqli-002": {"1 OR 1=1", "5 and 2=2", "1%20OR%201%3D1"},
 	"sqli-003": {"1 UNION SELECT null,null", "1 UNION ALL SELECT username,password FROM users", "1 un/**/ion sel/**/ect 1", "1%20UnIoN%20SeLeCt%201"},
 	"sqli-004": {"1; DROP TABLE users", "1;DELETE FROM users", "x; insert into t values(1)", "1; UPDATE users SET admin=1"},
@@ -186,6 +188,37 @@ func TestRealisticCleanInputs(t *testing.T) {
 			t.Errorf("clean input %q blocked: score %d %v", in, v.Score, v.Matches)
 		} else if v.Score >= 3 {
 			t.Logf("BORDERLINE score=%d %v: %q", v.Score, v.Matches, in)
+		}
+	}
+}
+
+func TestLoginBypassesAreBlocked(t *testing.T) {
+	rs := load(t)
+	for _, p := range payloads.LoginBypasses {
+		for _, v := range payloads.Variants(p) {
+			body := rs.Evaluate([]Input{{Location: "body", Value: "username=" + v + "&password=x"}})
+			query := rs.Evaluate([]Input{{Location: "query", Field: "username", Value: "username=" + v}})
+			t.Logf("score body=%d query=%d %v %q", body.Score, query.Score, body.Matches, v)
+			if body.Score < threshold || query.Score < threshold {
+				t.Errorf("bypass not blocked: %q (body %d, query %d)", v, body.Score, query.Score)
+			}
+		}
+	}
+}
+
+func TestProseWithQuotesAndDashesPasses(t *testing.T) {
+	rs := load(t)
+	for _, p := range payloads.ProseWithQuotesAndDashes {
+		for _, v := range payloads.Variants(p) {
+			for _, loc := range []string{"query", "body"} {
+				r := rs.Evaluate([]Input{{Location: loc, Value: v}})
+				if loc == "query" {
+					t.Logf("score=%d %v %q", r.Score, r.Matches, v)
+				}
+				if r.Score >= threshold {
+					t.Errorf("clean input blocked: %q in %s scored %d %v", v, loc, r.Score, r.Matches)
+				}
+			}
 		}
 	}
 }
