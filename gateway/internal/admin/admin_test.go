@@ -83,17 +83,6 @@ func TestAuth(t *testing.T) {
 	}
 }
 
-func TestValidateToken(t *testing.T) {
-	for _, bad := range []string{"", "short", strings.Repeat("a", 23)} {
-		if ValidateToken(bad) == nil {
-			t.Errorf("token %q should be rejected", bad)
-		}
-	}
-	if ValidateToken(strings.Repeat("a", 24)) != nil {
-		t.Error("24-char token should be accepted")
-	}
-}
-
 func TestCORS(t *testing.T) {
 	h, _, _ := newTestAPI(t)
 

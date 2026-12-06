@@ -3,21 +3,11 @@ package admin
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
 	"net/http"
 	"strings"
 )
 
-// MinTokenLength is the shortest ADMIN_TOKEN the gateway will accept.
-const MinTokenLength = 24
-
-// ValidateToken is called at startup; the gateway refuses to run with a weak token.
-func ValidateToken(token string) error {
-	if len(token) < MinTokenLength {
-		return errors.New("ADMIN_TOKEN must be set and at least 24 characters (try: openssl rand -hex 32)")
-	}
-	return nil
-}
+// The token itself is validated at startup by config.Load (min 24 characters).
 
 // RequireToken lets a request through only with "Authorization: Bearer <ADMIN_TOKEN>".
 //
