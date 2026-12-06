@@ -49,6 +49,32 @@ jobs:
           cache-dependency-path: gateway/go.sum
       - run: go test -race -tags integration -count=1 ./internal/store/...
 
+  dashboard:
+    name: dashboard (typecheck, lint, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: "build with a canary token, then prove it is not in the bundle"
+        run: |
+          CANARY="ci-canary-$(openssl rand -hex 16)"
+          ADMIN_TOKEN="$CANARY" npm run build
+          if grep -rIl -e "$CANARY" -e "Bearer" dist/; then
+            echo "admin token (or an auth header) leaked into the browser bundle"; exit 1
+          fi
+          echo "no token in dist/"
+
   scripts:
     name: shell script checks
     runs-on: ubuntu-latest
