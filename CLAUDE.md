@@ -8,7 +8,7 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 - The client must explain and defend this project to examiners. Optimise for code that is easy to understand, not clever code.
 - Every new module: keep it small, comment the non-obvious parts, and add a section to `docs/LEARNING.md` (what it does, why, and the Go concept it uses).
 - Small, focused commits with plain messages. No AI attribution or Co-Authored-By trailers. Never commit secrets; use `.env.example`.
-- Ask before adding any dependency not already approved. Approved so far: `gopkg.in/yaml.v3` (gateway), `express` (demo-site).
+- Ask before adding any dependency not already approved. Approved so far: `gopkg.in/yaml.v3`, `github.com/jackc/pgx/v5` (gateway), `express` (demo-site). Keep the gateway on Go 1.24 (Dockerfile + CI); don't let `go mod tidy` bump the `go` line.
 
 ## Stack (fixed)
 - `gateway/`: Go. Standard library `net/http` + `httputil.ReverseProxy`; chi only if needed. Rule engine, rate limiting, admin API, SSE.
@@ -33,6 +33,16 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 - 403 responses never name the rule that fired.
 - Rule patterns use Go RE2 (linear time, no ReDoS) and are written against the normalised, lowercase text.
 
+### Decisions made in session 2 (week 3)
+- Every decision is an `events.Event` (one struct for log, DB row and SSE). Actions: `allowed`, `blocked`, `would_block`, `blocked_oversize`.
+- Event writes never block requests: buffered channel + background batch writer; drop-and-count when full or when the DB write fails. Postgres down = gateway keeps protecting, `/api/health` says `degraded`.
+- Privacy: never store bodies, cookie values, Authorization or password-like params. Excerpt = the input behind the top-scoring rule, 256 chars max, redacted per `waf/inputs.go`.
+- Query string and cookies are split by hand (Go's helpers drop malformed items, which would hide payloads).
+- Admin API: `127.0.0.1:9090`, bearer token (24+ chars, constant-time compare), CORS for `DASHBOARD_ORIGIN` only, JSON errors that never leak internals.
+- Live stream is SSE. The dashboard must read it with `fetch()` + stream reader (EventSource can't send the token header; no tokens in URLs).
+- Migrations: plain SQL embedded with `go:embed`, advisory lock, one transaction per file. Never edit an applied migration; add a new numbered file.
+- Known rule gap to tune deliberately: `admin'--` (comment-based login bypass) scores only 3 (`sqli-005`) and passes.
+
 ## Safety guardrails (non-negotiable)
 - The demo site and gateway bind to localhost / the Docker network only. Never expose the vulnerable demo site publicly (no host port mapping for it in Compose).
 - The attack runner must refuse any target that is not localhost or the Compose network. Hardcode that check.
@@ -40,7 +50,7 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 
 ## 12-week roadmap
 - Weeks 1-2: gateway, normalisation, rule engine (SQLi, XSS, path traversal), demo site, logging. **(session 1 = done)**
-- Weeks 3-4: Postgres events, admin API + SSE, React dashboard (live feed, charts, event log).
+- Weeks 3-4: Postgres events, admin API + SSE **(session 2 = backend done)**, React dashboard (live feed, charts, event log).
 - Weeks 5-6: Redis rate limiting, auto-ban, brute-force protection, rule management UI, admin login.
 - Weeks 7-8: Python anomaly scorer, trained on a public HTTP attack dataset (confirm licence first).
 - Weeks 9-10: attack test suite, measured detection and false-positive rates, CI, hardening.
@@ -48,5 +58,7 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 - Week 12: buffer, rehearsal, final walkthrough with the client.
 
 ## Commands
-- Everything: `cp .env.example .env && docker compose up --build`
+- Everything: `cp .env.example .env && docker compose up --build` (set POSTGRES_PASSWORD and ADMIN_TOKEN first)
+- Traffic: `scripts/generate-traffic.sh 5` (localhost only)
+- Integration tests: `DATABASE_URL=... go test -race -tags integration ./internal/store`
 - Go tests: `cd gateway && go test -race ./...` (also `gofmt -l .` and `go vet ./...`, which CI enforces)

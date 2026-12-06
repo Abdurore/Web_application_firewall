@@ -74,3 +74,104 @@ Deliberately vulnerable on purpose, to give the WAF something to protect:
 - **Path traversal** (`GET /file`): `path.join` with user input lets `../` leave the folder. The fix is resolving the path and checking it stays inside the base folder.
 
 A WAF is a second line of defence; the real fixes belong in the application. Both layers together is "defence in depth".
+
+---
+
+# Week 3: event storage, admin API, live stream
+
+## The big picture
+```
+visitor -> waf middleware -> Event{...} -> Recorder.Record()  (never waits)
+                                             |-> Hub.Publish() -> each SSE viewer's queue -> browser
+                                             '-> buffered channel -> writer goroutine -> Postgres (batches)
+operator -> admin API :9090 (token) -> Store.Query / Stats -> Postgres
+```
+One rule drives the whole design: **protection must never wait for bookkeeping.** If the database is slow or down, requests are still inspected and blocked at full speed; only the history is affected.
+
+## `internal/events`: Event, Recorder, Hub
+**Event** is a single struct used for the JSON log line, the database row and the live stream, so the three can never disagree.
+
+**Recorder** decouples requests from the database:
+- `Record()` does a *non-blocking send* on a buffered channel: `select { case ch <- ev: default: dropped++ }`. If the buffer (10,000 events) is full, the event is dropped and counted instead of making a visitor wait.
+- One background goroutine collects events and writes them in batches (every 500 ms or 100 events). Batching turns 100 database round trips into 1.
+- If a write fails, the batch is counted in `events_failed` and dropped. No endless retry loop that could eat memory.
+- `Close()` drains and writes everything left (used at shutdown), with a deadline so shutdown can't hang.
+
+**Hub** fans each event out to live viewers. Each viewer has a small queue (64). If a viewer's queue is full, that viewer is disconnected instead of slowing everyone down. A slow browser is a client problem, never a gateway problem.
+
+**Go concepts:**
+- *Channels*: typed pipes between goroutines. A *buffered* channel holds N items before a send would wait.
+- *`select` with `default`*: try a channel operation, and if it would block, do something else immediately.
+- *`sync.Mutex`*: only one goroutine at a time may touch the hub's subscriber map.
+- *`sync/atomic` counters*: safe to increment from many goroutines without a lock.
+- *`sync.Once`*: makes `Close()` safe to call twice.
+- *Small interfaces at the point of use*: the recorder only needs `Insert`, so it asks for an `Inserter`, not the whole store. That makes it trivial to fake in tests.
+
+## Privacy: what is (and is not) stored
+| Request part | Stored? |
+|---|---|
+| path, method, client IP, score, matched rules | yes (path max 256 chars) |
+| the input that triggered the top rule | yes, as a 256-char **excerpt** |
+| request body | **never**, the excerpt says `[request body]` |
+| cookies | only the **name** of a cookie that matched, e.g. `cookie: sid` |
+| query params named like password/token/secret | name only: `password=[redacted]` |
+| Authorization header | never inspected, never stored |
+
+To point at the exact parameter or cookie, the query string and the Cookie header are split into one input per item. We split by hand because Go's helpers (`r.URL.Query()`, `r.Cookies()`) quietly **drop malformed items**, and a malformed item is exactly where an attacker would hide a payload. A test proves a payload in an invalid cookie is still blocked.
+
+IP addresses are personal data, so retention (below) deletes old events.
+
+## `internal/store`: Postgres with pgx
+**What:** the `Store` interface (`Insert`, `Query`, `Stats`, `DeleteOlderThan`, `Ping`) with two implementations: `Postgres` (real) and `Memory` (tests).
+**Key ideas:**
+- *Connection pool* (`pgxpool`): opening a connection is slow, so a pool keeps a few open and lends them out. It connects lazily, which is why the gateway can start while the database is down.
+- *Parameterised queries everywhere*: the SQL text only ever contains `$1, $2...`; values travel separately, so input can never become SQL. Filters build the *shape* of the `WHERE` clause from a fixed list and put the values in `args`. A test searches for `'; DROP TABLE events--` and simply gets zero results.
+- *LIKE escaping*: in `ILIKE`, `%` and `_` are wildcards, so the search text is escaped first; searching for `50%` finds the literal text.
+- *Cursor pagination*: "give me 50 events with `id < cursor`". Unlike `OFFSET`, it stays fast on big tables and never skips or repeats rows when new events arrive while you page.
+- *Postgres types*: `inet` for IPs (validates them, handles IPv6, enables exact matching), `text[]` arrays for rule ids and categories, and a **GIN index** so "events whose categories contain 'xss'" is fast.
+- *`date_bin`* groups timestamps into buckets (5 min / 1 h / 6 h) for the charts; empty buckets are filled with zeros in Go so charts have no gaps.
+
+### Migrations
+SQL files in `internal/store/migrations/` are compiled into the binary with **`//go:embed`**, so the container needs no extra files. At startup a tiny runner:
+1. takes a Postgres **advisory lock** (so two gateways never migrate at once),
+2. creates `schema_migrations` if needed,
+3. runs each not-yet-applied file in name order, **inside a transaction**, then records its name.
+
+Rule: never edit a migration that has run; add `002_...sql` instead.
+
+## `internal/admin`: the admin API
+- **Separate port** (`127.0.0.1:9090`), so visitors can never reach it through the proxy.
+- **Bearer token**, compared in **constant time** on SHA-256 digests. A normal `==` returns faster the earlier the first wrong character is, which leaks the token bit by bit through timing. The gateway refuses to start with a token under 24 characters.
+- **CORS**: browsers block a page from reading responses from another origin unless the server allows it. We allow exactly one origin (`DASHBOARD_ORIGIN`). The browser's "preflight" `OPTIONS` request carries no token, so it is answered before the auth check.
+- **Validation before the database**: every filter is checked (enum, IP parse, RFC3339 time, length limits) and anything odd gets a 400 with a clear message.
+- **Errors never leak internals**: 500s always say `internal error`; the real cause goes to the log.
+- *Go concepts*: Go 1.22 `ServeMux` patterns (`"GET /api/events"`), dependency injection through a `Deps` struct (tests pass fakes), handler methods on a struct.
+
+### Server-Sent Events (live stream)
+SSE is a normal HTTP response that never ends; the server keeps writing `data: {...}\n\n` blocks and calls `Flush()` after each. A `: heartbeat` comment every 15 s stops proxies from closing an idle connection. When the client disconnects, `r.Context()` is cancelled and the handler unsubscribes (`defer`).
+
+Why not WebSockets? We only need server-to-browser, SSE is plain HTTP (works through proxies, auto-reconnects) and needs no library.
+
+Note for the dashboard: the browser's `EventSource` can't send an `Authorization` header. Putting the token in the URL would leak it into logs and history, so the dashboard will read the stream with `fetch()` and a stream reader instead.
+
+## Graceful shutdown (`cmd/gateway/main.go`)
+On SIGTERM (`docker compose stop`) or Ctrl-C:
+1. close the hub, which ends live streams (otherwise `Shutdown` would wait forever for them),
+2. `Shutdown()` both servers: stop accepting, let in-flight requests finish,
+3. `recorder.Close()`: write every buffered event,
+4. close the database pool.
+Verified natively: 40 events sent right before SIGTERM were all in the database, with a live stream open.
+
+*Go concepts*: `signal.NotifyContext` (a context cancelled by OS signals), `context.WithTimeout` (a deadline for the whole shutdown), `defer` order.
+
+## Startup when Postgres is down
+The proxy starts immediately. Migrations retry every 10 s in the background; retention starts only after they succeed. Until then, events fail to save and are counted in `/api/health` (`status: degraded`). Verified natively by starting the gateway with Postgres stopped.
+
+## `internal/retention`
+Once at startup (after migrations) and then daily, it deletes events older than `EVENT_RETENTION_DAYS` (default 30). Keeping security logs forever costs disk and keeps personal data (IPs) longer than needed.
+
+## Testing week 3
+- **Fakes over mocks**: `store.Memory` and small fake inserters behave like the real thing, so tests read like normal code.
+- **Integration tests** (`//go:build integration`) run against a real Postgres: `DATABASE_URL=... go test -tags integration ./internal/store`. CI starts a Postgres service container for them. A *build tag* means the file is only compiled when you ask for it, so `go test ./...` stays fast and needs no database.
+- **Race detector** (`-race`) runs on everything, since the recorder and hub are all about goroutines.
+- SSE tests use `httptest.NewServer` (a real local HTTP server) because streaming needs a real connection.
