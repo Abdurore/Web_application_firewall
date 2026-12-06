@@ -271,3 +271,14 @@ describe("accessibility (axe-core)", () => {
     expect(await axeViolations(dialog)).toEqual([]);
   });
 });
+
+describe("navigation focus", () => {
+  it("leaves focus alone on first load and moves it to the new heading after navigating", async () => {
+    renderAt("/rules");
+    await screen.findByRole("heading", { level: 1, name: "Rules" });
+    expect(document.activeElement).toBe(document.body);
+    await userEvent.click(screen.getByRole("link", { name: "Events" }));
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Events" });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+});
