@@ -41,6 +41,11 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    build: {
+      // Recharts makes the bundle ~800 kB (230 kB gzipped). Fine for a localhost admin
+      // tool loaded once; code-splitting would add complexity for little gain.
+      chunkSizeWarningLimit: 1000,
+    },
     preview: {
       host: "127.0.0.1",
       port: 4173,

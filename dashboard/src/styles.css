@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+/* Design tokens. Same values as src/lib/theme.ts (which the contrast test checks). */
+@theme {
+  --color-bg: #0d1117;
+  --color-panel: #151b23;
+  --color-panel2: #1d2531;
+  --color-line: #303b4a;
+  --color-ink: #e6edf3;
+  --color-muted: #9aa8b6;
+  --color-blocked: #ff6b4a;
+  --color-allowed: #6cb8b0;
+  --color-would: #d9ad5b;
+  --color-ok: #6cc08b;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+html {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  color-scheme: dark;
+}
+
+/* Visible keyboard focus everywhere (WCAG 2.4.7 / 2.4.13): accent ring with an offset. */
+:focus-visible {
+  outline: 2px solid var(--color-blocked);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* Numbers line up in columns. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* New live rows fade in briefly, unless the user asked for less motion. */
+@keyframes row-in {
+  from {
+    background-color: var(--color-panel2);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.row-new {
+  animation: row-in 1.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
