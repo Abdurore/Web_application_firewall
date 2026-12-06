@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/abdurore/web_application_firewall/gateway/internal/events"
+	"github.com/abdurore/web_application_firewall/gateway/internal/payloads"
 	"github.com/abdurore/web_application_firewall/gateway/internal/requestid"
 	"github.com/abdurore/web_application_firewall/gateway/internal/rules"
 )
@@ -318,5 +320,28 @@ func TestCookieWithOddCharactersIsStillInspected(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || *hits != 0 {
 		t.Errorf("malformed-cookie attack passed: %d", rec.Code)
+	}
+}
+
+// End to end through the middleware, exactly as a browser posts the demo site's login form.
+func TestLoginBypassesBlockedEndToEnd(t *testing.T) {
+	var logs bytes.Buffer
+	h, hits := setup(t, "block", &logs)
+	for _, p := range payloads.LoginBypasses {
+		for _, v := range payloads.Variants(p) {
+			body := "username=" + url.QueryEscape(v) + "&password=anything"
+			if rec := do(h, "POST", "/login", body); rec.Code != http.StatusForbidden {
+				t.Errorf("POST /login username=%q: status %d, want 403", v, rec.Code)
+			}
+		}
+	}
+	if *hits != 0 {
+		t.Errorf("%d bypass attempts reached the site", *hits)
+	}
+	// Real names with apostrophes must still be able to log in.
+	for _, name := range []string{"O'Brien", "D'Souza", "O'Brien -- manager"} {
+		if rec := do(h, "POST", "/login", "username="+url.QueryEscape(name)+"&password=pw"); rec.Code != 200 {
+			t.Errorf("clean login %q: status %d", name, rec.Code)
+		}
 	}
 }
