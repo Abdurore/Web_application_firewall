@@ -19,10 +19,12 @@ const shortFmt = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
   minute: "2-digit",
 });
+const hmFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 const numFmt = new Intl.NumberFormat();
 
 export const fmtTime = (iso: string) => timeFmt.format(new Date(iso));
 export const fmtDateTime = (iso: string) => dateTimeFmt.format(new Date(iso));
+export const fmtHM = (iso: string) => hmFmt.format(new Date(iso));
 export const fmtShort = (iso: string) => shortFmt.format(new Date(iso));
 export const fmtNum = (n: number) => numFmt.format(n);
 

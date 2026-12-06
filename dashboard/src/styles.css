@@ -30,6 +30,12 @@ html {
   border-radius: 3px;
 }
 
+/* Headings and <main> receive focus from code (after navigation), not from Tab. They are
+   not controls, so they get no ring; the screen reader announces them instead. */
+[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 /* Numbers line up in columns. */
 .tabular {
   font-variant-numeric: tabular-nums;

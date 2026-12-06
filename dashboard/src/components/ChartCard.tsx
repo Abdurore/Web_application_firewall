@@ -1,7 +1,8 @@
 // A chart with its text alternatives (WCAG 1.1.1): a one-sentence summary that is always
 // visible, and the underlying numbers as a real table inside a <details> element.
-// The chart itself is hidden from screen readers: the summary and table say the same thing
-// in a form they can actually read.
+// The chart itself is hidden from screen readers and takes no keyboard focus (charts pass
+// accessibilityLayer={false} to Recharts): the summary and table say the same thing in a
+// form assistive technology can actually read.
 import type { ReactNode } from "react";
 
 export interface Column<Row> {

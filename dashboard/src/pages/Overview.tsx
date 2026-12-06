@@ -19,7 +19,7 @@ import { ChartCard } from "../components/ChartCard";
 import { KpiTile } from "../components/KpiTile";
 import { PageTitle } from "../components/Layout";
 import { ErrorState, Loading } from "../components/StateViews";
-import { fmtNum, fmtShort, fmtTime } from "../lib/format";
+import { fmtHM, fmtNum, fmtShort } from "../lib/format";
 import { categoryRows, categorySummary, ipSummary, seriesSummary, totals } from "../lib/summaries";
 import { colors } from "../lib/theme";
 import { useReducedMotion } from "../lib/useReducedMotion";
@@ -94,7 +94,7 @@ function OverviewBody({
 }) {
     const t = totals(s);
     const cats = categoryRows(s);
-    const series = s.series.map((b) => ({ ...b, label: window === "1h" ? fmtTime(b.start) : fmtShort(b.start) }));
+    const series = s.series.map((b) => ({ ...b, label: window === "1h" ? fmtHM(b.start) : fmtShort(b.start) }));
     const ips = s.top_ips.slice(0, 10);
     const lost = h ? h.events_dropped + h.events_failed : undefined;
     return (
@@ -127,7 +127,7 @@ function OverviewBody({
               ]}
             >
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={series} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                <AreaChart accessibilityLayer={false} data={series} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                   <CartesianGrid stroke={colors.border} strokeDasharray="2 4" vertical={false} />
                   <XAxis dataKey="label" {...axis} minTickGap={24} />
                   <YAxis allowDecimals={false} {...axis} />
@@ -153,7 +153,7 @@ function OverviewBody({
             ]}
           >
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={cats} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }}>
+              <BarChart accessibilityLayer={false} data={cats} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }}>
                 <CartesianGrid stroke={colors.border} strokeDasharray="2 4" horizontal={false} />
                 <XAxis type="number" allowDecimals={false} {...axis} />
                 <YAxis type="category" dataKey="label" width={140} {...axis} />
@@ -176,7 +176,7 @@ function OverviewBody({
             ]}
           >
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={ips.map((r) => ({ ...r, passed: r.total - r.blocked }))} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }}>
+              <BarChart accessibilityLayer={false} data={ips.map((r) => ({ ...r, passed: r.total - r.blocked }))} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }}>
                 <CartesianGrid stroke={colors.border} strokeDasharray="2 4" horizontal={false} />
                 <XAxis type="number" allowDecimals={false} {...axis} />
                 <YAxis type="category" dataKey="ip" width={120} {...axis} tick={{ ...axis.tick, fontFamily: "IBM Plex Mono" }} />

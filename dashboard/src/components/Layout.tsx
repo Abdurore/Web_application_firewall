@@ -15,17 +15,16 @@ const links = [
 export function Layout() {
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
-  const first = useRef(true);
+  const lastPath = useRef(pathname);
 
   // After client-side navigation, move focus to the new page's heading so keyboard and
-  // screen-reader users land on the content (a full page load would do this for free).
+  // screen-reader users land on the content (a full page load does this for free).
+  // Comparing with the previous path (not a "first render" flag) keeps this correct when
+  // React StrictMode runs effects twice in development.
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const h1 = mainRef.current?.querySelector("h1");
-    h1?.focus();
+    if (lastPath.current === pathname) return;
+    lastPath.current = pathname;
+    mainRef.current?.querySelector("h1")?.focus();
   }, [pathname]);
 
   return (
@@ -64,9 +63,9 @@ export function Layout() {
         </nav>
       </header>
       <div className="min-w-0">
-        <div className="flex items-center justify-end gap-3 border-b border-line px-4 py-2 md:px-8">
+        <section aria-label="Gateway status" className="flex items-center justify-end gap-3 border-b border-line px-4 py-2 md:px-8">
           <HealthBadge />
-        </div>
+        </section>
         <main id="main" ref={mainRef} tabIndex={-1} className="px-4 py-6 outline-none md:px-8">
           <Outlet />
         </main>
