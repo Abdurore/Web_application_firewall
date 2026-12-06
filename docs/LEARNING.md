@@ -152,7 +152,7 @@ SSE is a normal HTTP response that never ends; the server keeps writing `data: {
 
 Why not WebSockets? We only need server-to-browser, SSE is plain HTTP (works through proxies, auto-reconnects) and needs no library.
 
-Note for the dashboard: the browser's `EventSource` can't send an `Authorization` header. Putting the token in the URL would leak it into logs and history, so the dashboard will read the stream with `fetch()` and a stream reader instead.
+Note for the dashboard: the browser's `EventSource` can't send an `Authorization` header, and putting the token in the URL would leak it into logs and history. Session 4 solved this differently: the browser never holds the token at all (see "Keeping the admin token out of the browser"), so plain `EventSource` works.
 
 ## Graceful shutdown (`cmd/gateway/main.go`)
 On SIGTERM (`docker compose stop`) or Ctrl-C:
@@ -201,3 +201,71 @@ The bypass list is used by tests in two packages (`rules` and `waf`). A variable
 - `TestLoginBypassesAreBlocked` (rules): fast, checks the score of every variant.
 - `TestLoginBypassesBlockedEndToEnd` (waf): the full middleware with a fake upstream; proves the request never reaches the site.
 - `scripts/e2e-login-bypass.sh` (CI job `e2e`): the real gateway in front of the real demo site. It also sends each payload straight to the demo site to show which ones *actually* log in, proving the WAF stops real attacks, not just scary-looking strings.
+
+# Session 4: the dashboard (`dashboard/`)
+
+React + TypeScript, built by Vite, styled with Tailwind, charts by Recharts. It only *reads* the admin API: no settings can be changed from it yet.
+
+## Keeping the admin token out of the browser
+The rule: the token must never be in the JavaScript bundle, in `localStorage`, in a URL, or in a request visible in the browser's devtools. Anything the browser holds, any script on the page (or a curious user) can read.
+
+So the browser never talks to the gateway. It calls **its own origin** (`/api/stats`), and a small server in front of it forwards the call to `127.0.0.1:9090`, adding `Authorization: Bearer <token>` on the way:
+
+```
+browser --GET /api/stats--> Vite dev server (dev) / nginx (Docker) --+ Authorization--> gateway :9090
+```
+
+- **Dev:** `dashboard/vite.config.ts` runs in Node, not in the browser. It reads `ADMIN_TOKEN` from the environment or `dashboard/.env`. Vite only copies variables starting with `VITE_` into browser code, so a variable named `ADMIN_TOKEN` *cannot* end up in the bundle. The proxy also deletes any `Authorization` header the browser sends and sets its own.
+- **Docker:** nginx does the same. The official nginx image runs `envsubst` on `/etc/nginx/templates/*.template` at start-up, so `${ADMIN_TOKEN}` in `nginx.conf.template` becomes the real value inside the container only. `NGINX_ENVSUBST_FILTER` restricts it to our two variables so nginx's own `$host` etc. survive.
+- **Proof:** CI builds the bundle with a random canary token and fails if `grep` finds it (or the word `Bearer`) anywhere in `dist/`. The real-browser check (`scripts/screenshots.cjs`) records every request and response and asserts none carries the token.
+
+**The catch:** whoever can reach the proxy is effectively an admin, because the proxy adds the token for them. Two defences:
+1. **Bind to localhost only** (`127.0.0.1:5173`), so nobody else on the network can reach it. Real login arrives in weeks 5-6.
+2. **DNS rebinding guard.** A malicious website could make its own domain (say `evil.example`) resolve to `127.0.0.1`. The browser would then treat `http://evil.example:5173` as *evil.example's own origin* and let its scripts read the responses, while the request actually lands on our proxy. The giveaway is the `Host` header: it says `evil.example`. So both proxies accept only `Host: localhost` or `127.0.0.1` (Vite: `server.allowedHosts`; nginx: `server_name` plus a catch-all server returning 444). Tested: `curl -H "Host: evil.example:5173" http://127.0.0.1:5173/api/health` returns 403.
+
+nginx also allows only `GET` on `/api/` (the API is read-only), and sends security headers: a Content-Security-Policy that only allows scripts from our own origin, `frame-ancestors 'none'` (no embedding in other sites), `nosniff` and `no-referrer`.
+
+## Server-Sent Events in the browser
+`new EventSource("/api/events/stream")` opens one long HTTP request; every `data:` line from the gateway arrives as a `message` event. Because the proxy adds the token, no auth code is needed here, which is why we no longer need the `fetch()` + stream-reader workaround planned in session 2.
+
+Proxies must not **buffer** the stream, or events would sit in a buffer until it fills. Vite's proxy streams by default; nginx needs `proxy_buffering off` and a long `proxy_read_timeout` (the gateway's 15 s heartbeat keeps the connection alive). Verified with `curl -N` through Vite: events arrive immediately.
+
+`src/live/useEventStream.ts` is a React hook that owns the connection:
+- newest event first, capped at 200 rows (memory stays flat however long the page is open);
+- **pause** keeps receiving but holds new events aside (also capped) and shows a counter;
+- the `EventSource` is closed when the page is left (the hook's cleanup function).
+
+### Reconnecting with exponential backoff
+`EventSource` has a built-in retry, but it retries at a fixed pace and gives up for good on some failures (e.g. a 502 from the proxy when the gateway is stopped). So on any error the hook closes the connection itself and schedules a new one after **1 s, 2 s, 4 s, 8 s … at most 30 s**, plus up to 20% random *jitter*. Doubling the wait stops a crowd of dashboards hammering a gateway that is restarting; jitter stops them all retrying in the same instant. After a successful `open`, the delay resets to 1 s. Verified in a real browser by stopping the gateway: "reconnecting", then "Offline, still retrying", then "Live" on the first retry after it came back.
+
+The tests inject a fake `EventSource` class (`test/fakeEventSource.ts`) and use Vitest's fake timers to check the exact delays without waiting.
+
+## How the charts get their data
+`/api/stats?window=1h` (Postgres aggregates: totals, per-category counts, top IPs, a time series in buckets) → `useStats` (React Query, refreshed every 15 s) → `lib/summaries.ts` (maths: block rate, peak bucket, sentences) → Recharts components.
+
+**React Query** in one paragraph: you give it a *key* (`["stats", "1h"]`) and a function that fetches. It caches the result under that key, tells the component whether it is loading or failed, retries once, and refetches on an interval. Changing the key (switching to 7d) fetches the new data while `keepPreviousData` keeps the old charts on screen, so nothing flickers. Without it, every page would need hand-written `useEffect` + loading/error state.
+
+Charts are pictures, which screen readers can't read, so each chart comes with (WCAG 1.1.1):
+- a one-sentence **summary** that is always visible ("113 requests, 64 blocked (57%)…"),
+- a **"View as table"** `<details>` with the exact numbers.
+
+The chart itself is `aria-hidden` and has Recharts' keyboard layer turned off (`accessibilityLayer={false}`). Otherwise keyboard users could Tab into a chart that a screen reader announces as nothing; axe caught this in the real-browser run.
+
+## The URL as state (Events page)
+Filters and the current page live in the address bar: `/events?action=blocked&category=xss&cursor=…&prev=…`. That makes every view bookmarkable and shareable, and the Back button works. The form keeps a draft while you type and only writes to the URL on **Apply**.
+
+Cursor pagination only goes forward (the API returns `next_cursor`), so to go *back* the page keeps a stack of the cursors it came from in repeated `prev=` parameters (`prev=` empty = page 1).
+
+## Accessibility (WCAG 2.2 AA)
+- Status is **never colour alone**: every action badge, connection state and health state has an icon and a word. Blocked rows also get a left bar.
+- Colour contrast: `src/lib/theme.ts` lists every text/background pair, and `test/theme.test.ts` computes the WCAG ratio (≥ 4.5:1 for text, ≥ 3:1 for graphics). The lowest pair is 5.48:1.
+- Keyboard: skip link, visible focus ring, every row opens its detail panel with Tab + Enter, and the native `<dialog>` traps focus and closes on Esc. After a page change, focus moves to the new `<h1>`.
+- Live feed: a hidden `aria-live="polite"` region announces a **summary at most every 10 s** ("5 new events, 2 blocked."), never every row, which would make a screen reader unusable under load.
+- `prefers-reduced-motion`: no row flash and no chart animation.
+- Automated checks: axe-core in the unit tests (all pages) and in a real Chromium on the running stack. jsdom can't compute colours, which is why contrast has its own test.
+
+## Testing with MSW
+Mock Service Worker (`msw`) intercepts `fetch` at the network layer, so tests run the **real** client code (URL building, error parsing) against a fake API. Handlers live in `test/handlers.ts`; a test overrides one with `server.use(...)` to simulate a 400, an API that's down (`HttpResponse.error()`), or a 502 from the proxy.
+
+The XSS test feeds `<img src=x onerror=…><script>…</script>` as an excerpt and checks it appears as visible text, with no `img` or `script` element created. React escapes text children; the danger is only `dangerouslySetInnerHTML`, which a lint rule bans.
+
