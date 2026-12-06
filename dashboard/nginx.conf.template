@@ -41,7 +41,12 @@ server {
         proxy_read_timeout 1h;
     }
 
-    # Rest of the admin API. Read-only, so only GET (and HEAD, which GET implies).
+    # Rest of the admin API. Read-only for now, so only GET (and HEAD, which GET implies).
+    # TODO weeks 5-6: rule toggling and admin login need POST (and maybe PATCH/DELETE).
+    # When adding them, allow those methods ONLY on the specific new locations, and only
+    # together with real login + CSRF protection: today this proxy hands the admin token
+    # to anyone who can reach port 5173, which is acceptable for reads on localhost but
+    # not for changes.
     location /api/ {
         limit_except GET { deny all; }
         proxy_pass ${ADMIN_API};
