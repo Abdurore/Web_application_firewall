@@ -2,6 +2,8 @@
 # Published ports, localhost only:
 #   127.0.0.1:8080  gateway proxy (visitor traffic)
 #   127.0.0.1:9090  gateway admin API (needs ADMIN_TOKEN)
+#   127.0.0.1:5173  dashboard (nginx adds ADMIN_TOKEN to /api calls server-side; anyone
+#                   who can reach this port is an admin until real login exists)
 # The demo site is deliberately vulnerable and is reachable ONLY inside the Compose
 # network. Postgres and Redis have no host ports.
 services:
@@ -31,6 +33,18 @@ services:
       postgres:
         condition: service_healthy
     stop_grace_period: 20s # time to flush buffered events on `docker compose stop`
+    networks: [sentinel]
+
+  dashboard:
+    build: ./dashboard
+    ports:
+      - "127.0.0.1:5173:8080" # localhost only: this port grants admin read access
+    environment:
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+      ADMIN_API: http://gateway:9090
+    depends_on:
+      gateway:
+        condition: service_started
     networks: [sentinel]
 
   demo-site:
