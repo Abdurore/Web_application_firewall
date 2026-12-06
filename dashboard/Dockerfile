@@ -1,5 +1,5 @@
 # Stage 1: build the static app. No token is needed or available here.
-FROM node:22.13-alpine AS build
+FROM node:22.22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

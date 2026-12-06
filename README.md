@@ -62,7 +62,7 @@ Privacy: request bodies, cookie values, the Authorization header and password-li
 
 **With Docker:** it is part of `docker compose up --build`; open http://localhost:5173.
 
-**Development** (Node 22.13+, gateway running on `127.0.0.1:9090`):
+**Development** (Node 22.22.2+ for the dashboard tests, gateway running on `127.0.0.1:9090`):
 ```bash
 cd dashboard
 cp .env.example .env        # set ADMIN_TOKEN to the gateway's token (never commit .env)
