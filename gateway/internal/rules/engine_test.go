@@ -22,7 +22,7 @@ var attacks = map[string][]string{
 	"sqli-002": {"1 OR 1=1", "5 and 2=2", "1%20OR%201%3D1"},
 	"sqli-003": {"1 UNION SELECT null,null", "1 UNION ALL SELECT username,password FROM users", "1 un/**/ion sel/**/ect 1", "1%20UnIoN%20SeLeCt%201"},
 	"sqli-004": {"1; DROP TABLE users", "1;DELETE FROM users", "x; insert into t values(1)", "1; UPDATE users SET admin=1"},
-	"sqli-005": {"admin'--", "admin' -- ", "x'%20--"},
+	"sqli-005": {"admin'--", "admin' -- ", "x'%20--", "admin' #", "admin'#", "admin'/*", "admin' /* rest", "admin'/**/--"},
 	"sqli-006": {"1' AND SLEEP(5)--", "1 AND benchmark(1000000,md5(1))", "1; WAITFOR DELAY '0:0:5'", "pg_sleep(10)"},
 	"sqli-007": {"SELECT * FROM users", "select username, password from accounts"},
 	"sqli-008": {"select table_name from information_schema.tables", "sqlite_master", "pg_catalog.pg_user"},

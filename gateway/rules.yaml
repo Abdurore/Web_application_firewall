@@ -30,10 +30,14 @@ rules:
     score: 5
     enabled: true
   - id: sqli-005
-    name: Quote followed by SQL comment
+    # Classic login bypass: close the string, then comment out the rest of the query
+    # (e.g. the password check): admin'--  admin' #  admin'/*
+    # Only matches when the comment marker comes RIGHT after the quote (optional spaces),
+    # so prose like "O'Brien -- manager" or "it's here -- see below" is not affected.
+    name: Quote immediately followed by SQL comment
     category: sqli
-    pattern: '''\s*--'
-    score: 3
+    pattern: '''\s*(--|#|/\*)'
+    score: 5
     enabled: true
   - id: sqli-006
     name: Time-based blind injection
