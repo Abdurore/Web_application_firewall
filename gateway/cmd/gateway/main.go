@@ -58,8 +58,13 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer pg.Close()
-	go migrateUntilDone(ctx, pg, log)
-	go retention.Run(ctx, pg, cfg.RetentionDays, 24*time.Hour, log)
+	// Retention starts only after migrations succeed, so its first sweep never runs
+	// against a database whose events table does not exist yet.
+	go func() {
+		if migrateUntilDone(ctx, pg, log) {
+			retention.Run(ctx, pg, cfg.RetentionDays, 24*time.Hour, log)
+		}
+	}()
 	go holder.Watch(ctx, cfg.RulesFile, 2*time.Second, log)
 
 	hub := events.NewHub(50)
@@ -139,20 +144,21 @@ func run(log *slog.Logger) error {
 }
 
 // migrateUntilDone applies database migrations, retrying every 10s while Postgres is
-// unreachable. The proxy keeps protecting traffic in the meantime.
-func migrateUntilDone(ctx context.Context, pg *store.Postgres, log *slog.Logger) {
+// unreachable. The proxy keeps protecting traffic in the meantime. It returns false
+// only if the gateway is shutting down before migrations could run.
+func migrateUntilDone(ctx context.Context, pg *store.Postgres, log *slog.Logger) bool {
 	for {
 		mctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := pg.Migrate(mctx)
 		cancel()
 		if err == nil {
 			log.Info("database migrations up to date")
-			return
+			return true
 		}
 		log.Error("database not ready, retrying in 10s", "error", err.Error())
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(10 * time.Second):
 		}
 	}
