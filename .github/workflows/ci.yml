@@ -63,3 +63,40 @@ jobs:
               echo "script accepted a non-local target: $t"; exit 1
             fi
           done
+
+  e2e:
+    name: end-to-end login bypass (gateway + demo site)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - name: start demo site (localhost only, CI runner)
+        working-directory: demo-site
+        run: |
+          npm install --omit=dev
+          nohup node server.js > demo.log 2>&1 &
+      - name: "start gateway (no database needed: it keeps protecting while storage is down)"
+        working-directory: gateway
+        env:
+          DATABASE_URL: postgres://none@127.0.0.1:1/none?sslmode=disable
+          ADMIN_TOKEN: ci-only-admin-token-0123456789abcdef
+          UPSTREAM_URL: http://127.0.0.1:3000
+          PROXY_ADDR: 127.0.0.1:8080
+          WAF_RULES_FILE: rules.yaml
+        run: |
+          go build -o gw ./cmd/gateway
+          nohup ./gw > gw.log 2>&1 &
+      - name: wait for both
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:3000/health >/dev/null && curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0
+            sleep 1
+          done
+          echo "services did not start"; cat demo-site/demo.log gateway/gw.log; exit 1
+      - run: DEMO=http://127.0.0.1:3000 bash scripts/e2e-login-bypass.sh
