@@ -1,22 +1,36 @@
 # One command: docker compose up --build
-# Only the gateway is published, and only on localhost. The demo site is deliberately
-# vulnerable and is reachable ONLY from inside the Compose network. Postgres and Redis
-# have no host ports (nothing uses them until weeks 3-5).
+# Published ports, localhost only:
+#   127.0.0.1:8080  gateway proxy (visitor traffic)
+#   127.0.0.1:9090  gateway admin API (needs ADMIN_TOKEN)
+# The demo site is deliberately vulnerable and is reachable ONLY inside the Compose
+# network. Postgres and Redis have no host ports.
 services:
   gateway:
     build: ./gateway
     ports:
       - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
     environment:
       WAF_MODE: ${WAF_MODE:-block}
       WAF_THRESHOLD: ${WAF_THRESHOLD:-5}
       WAF_RULES_FILE: /app/rules.yaml
       UPSTREAM_URL: http://demo-site:3000
       PROXY_ADDR: ":8080"
+      # Inside the container the admin API listens on all interfaces; the port mapping
+      # above is what restricts it to the host's 127.0.0.1.
+      ADMIN_ADDR: ":9090"
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
+      DASHBOARD_ORIGIN: ${DASHBOARD_ORIGIN:-http://localhost:5173}
+      DATABASE_URL: postgres://${POSTGRES_USER:-sentinel}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-sentinel}?sslmode=disable
+      EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-30}
     volumes:
       - ./gateway/rules.yaml:/app/rules.yaml:ro # edit on the host -> hot reload
     depends_on:
-      - demo-site
+      demo-site:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 20s # time to flush buffered events on `docker compose stop`
     networks: [sentinel]
 
   demo-site:
