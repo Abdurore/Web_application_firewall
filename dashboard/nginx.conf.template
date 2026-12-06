@@ -1,0 +1,68 @@
+# nginx config for the dashboard container. The official nginx image runs envsubst on
+# files in /etc/nginx/templates/ at start-up, replacing ${ADMIN_TOKEN} and ${ADMIN_API}
+# with real values. The token therefore lives only in this container's memory and in
+# requests nginx sends to the gateway; the browser never receives it.
+
+# Anything that does not ask for localhost/127.0.0.1 by name is dropped (444 = close the
+# connection). This is the DNS-rebinding guard: a hostile site whose domain resolves to
+# 127.0.0.1 sends its own Host header and lands here.
+server {
+    listen 8080 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 8080;
+    server_name localhost 127.0.0.1;
+
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    # Security headers on every response (the "always" makes them apply to errors too).
+    # style-src needs 'unsafe-inline' because Recharts sets inline style attributes.
+    add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    # Live stream (Server-Sent Events): must not be buffered or nginx would hold events
+    # back until a buffer fills. Long read timeout: the gateway sends a heartbeat every 15s.
+    location = /api/events/stream {
+        limit_except GET { deny all; }
+        proxy_pass ${ADMIN_API};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Authorization "Bearer ${ADMIN_TOKEN}";
+        proxy_set_header Cookie "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
+    # Rest of the admin API. Read-only, so only GET (and HEAD, which GET implies).
+    location /api/ {
+        limit_except GET { deny all; }
+        proxy_pass ${ADMIN_API};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Authorization "Bearer ${ADMIN_TOKEN}";
+        proxy_set_header Cookie "";
+        proxy_read_timeout 30s;
+    }
+
+    # The React app: static files, and every other path falls back to index.html so
+    # client-side routes like /events?action=blocked work on reload.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Hashed build assets never change, so they can be cached for a long time.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+}
