@@ -78,5 +78,27 @@ DATABASE_URL="postgres://user:pass@localhost:5432/sentinel_test?sslmode=disable"
 ```
 Unit tests cover normalisation, every rule (attacks plus ~60 clean look-alikes), the middleware, privacy redaction, the recorder, the live-stream hub, auth, CORS, filters and SSE. Integration tests cover migrations, every query filter, pagination, stats and retention against real Postgres. CI runs both on every push.
 
+## Known limitations
+Honest list, kept up to date. Scores below are measured by the rule tests (threshold 5).
+
+**1. Text that discusses SQL can be blocked (false positives).** The rules cannot tell an attack from a sentence *about* an attack:
+| Input | Score | Result |
+|---|---|---|
+| `To test login, attackers type ' or 1=1-- into the box` | 9 | blocked |
+| `SELECT * FROM users WHERE name = 'bob' OR 1=1` | 12 | blocked |
+| `use ' -- to comment in SQL` | 5 | blocked |
+| `the word 'cool' -- meaning nice` | 5 | blocked (closing quote + `--`) |
+| `my favourite was the '#1' hit` | 5 | blocked (quote + `#`) |
+| `In SQL you write SELECT name FROM users WHERE id = 1, right?` | 3 | passes (weak signal only) |
+| `O'Brien -- manager`, `it's here -- see below`, `the '90s -- great years` | 0 | pass |
+
+This is a deliberate trade-off: `admin'--` and `admin'#` are real login bypasses (5 of the 8 textbook payloads in `internal/payloads` log in to the demo site without a password), so a quote directly followed by a SQL comment marker is blocked. Narrowing it (e.g. ignoring `'#` followed by a digit) would reopen the bypass, because the attacker chooses what follows the `#`. A site whose users legitimately post SQL (a programming forum) would need per-path rule `targets` or `detect` mode for those paths. Rule scoping per path is not implemented yet.
+
+**2. Nothing has been tested in Docker yet.** The Dockerfiles, `docker-compose.yml` (health checks, start order, the admin port mapping, the `rules.yaml` bind mount for hot reload, `stop_grace_period` flushing) have never been run: development so far had no Docker daemon. Everything else was verified natively (Go, Node 22, PostgreSQL 16 on one machine) and in GitHub Actions (unit, integration against a Postgres service container, end-to-end gateway + demo site). See the checklist in `CLAUDE.md` / the session reports before relying on `docker compose up`.
+
+**3. Pattern matching is a speed bump, not a guarantee.** Normalisation defeats common encodings (URL, double URL, HTML entities, case, `/**/`), but a regex WAF can always be bypassed by a payload shaped differently from every rule. Defence in depth still requires fixing the application (parameterised queries, output escaping, path checks). Measured detection and false-positive rates come in weeks 9-10.
+
+**4. The demo site is SQLite.** Payloads written for other databases (`#` comments are MySQL-only, bracketed forms need a bracketed query) don't log in there, but the WAF blocks them anyway because a real target may use those databases.
+
 ## Layout
 `gateway/` Go WAF, `scripts/` traffic generator, `demo-site/` vulnerable target, `docs/LEARNING.md` plain-language explanations, `attack-lab/`, `scorer/`, `dashboard/` (later phases).
