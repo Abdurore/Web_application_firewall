@@ -2,6 +2,7 @@ name: CI
 on: [push, pull_request]
 jobs:
   gateway:
+    name: gateway unit tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -15,4 +16,50 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+      - run: go vet -tags integration ./...
       - run: go test -race ./...
+
+  integration:
+    name: gateway integration tests (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: sentinel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://sentinel:ci-only-password@localhost:5432/sentinel_test?sslmode=disable
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - run: go test -race -tags integration -count=1 ./internal/store/...
+
+  scripts:
+    name: shell script checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scripts/generate-traffic.sh
+      - name: traffic script refuses non-local targets
+        run: |
+          for t in http://example.com http://localhost:8080@evil.com "http://localhost?@evil.com" \
+                   http://127.0.0.1.evil.com https://127.0.0.1 http://10.0.0.5:8080; do
+            if TARGET="$t" bash scripts/generate-traffic.sh 1; then
+              echo "script accepted a non-local target: $t"; exit 1
+            fi
+          done
