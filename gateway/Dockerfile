@@ -11,5 +11,5 @@ WORKDIR /app
 COPY --from=build /gateway /app/gateway
 COPY rules.yaml /app/rules.yaml
 USER waf
-EXPOSE 8080
+EXPOSE 8080 9090
 CMD ["/app/gateway"]

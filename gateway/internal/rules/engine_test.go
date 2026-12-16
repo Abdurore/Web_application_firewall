@@ -2,6 +2,8 @@ package rules
 
 import (
 	"testing"
+
+	"github.com/abdurore/web_application_firewall/gateway/internal/payloads"
 )
 
 const rulesPath = "../../rules.yaml"
@@ -18,11 +20,11 @@ func load(t *testing.T) *RuleSet {
 // attacks: for EVERY rule id, strings that rule must match (raw, un-normalised input,
 // including encoded variants). TestEveryRuleHasAttackCases fails if a rule has no entry.
 var attacks = map[string][]string{
-	"sqli-001": {"' OR '1'='1", "admin' or 1=1--", "x\" AND \"a\"=\"a", "%27%20OR%20%271%27%3D%271"},
+	"sqli-001": {"' OR '1'='1", "admin' or 1=1--", "x\" AND \"a\"=\"a", "%27%20OR%20%271%27%3D%271", "' or ''='", "') or ('1'='1", "')) OR (('a'='a"},
 	"sqli-002": {"1 OR 1=1", "5 and 2=2", "1%20OR%201%3D1"},
 	"sqli-003": {"1 UNION SELECT null,null", "1 UNION ALL SELECT username,password FROM users", "1 un/**/ion sel/**/ect 1", "1%20UnIoN%20SeLeCt%201"},
 	"sqli-004": {"1; DROP TABLE users", "1;DELETE FROM users", "x; insert into t values(1)", "1; UPDATE users SET admin=1"},
-	"sqli-005": {"admin'--", "admin' -- ", "x'%20--"},
+	"sqli-005": {"admin'--", "admin' -- ", "x'%20--", "admin' #", "admin'#", "admin'/*", "admin' /* rest", "admin'/**/--"},
 	"sqli-006": {"1' AND SLEEP(5)--", "1 AND benchmark(1000000,md5(1))", "1; WAITFOR DELAY '0:0:5'", "pg_sleep(10)"},
 	"sqli-007": {"SELECT * FROM users", "select username, password from accounts"},
 	"sqli-008": {"select table_name from information_schema.tables", "sqlite_master", "pg_catalog.pg_user"},
@@ -151,6 +153,72 @@ func TestParseRejectsBadRules(t *testing.T) {
 	for name, y := range bad {
 		if _, err := Parse([]byte(y)); err == nil {
 			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+// realisticClean: ~30 inputs real users send. All must stay below the threshold.
+// TestRealisticCleanInputs logs any that score 3-4 so rules can be tuned on purpose.
+var realisticClean = []string{
+	// names
+	"O'Brien", "D'Souza", "O'Neil-Smith", "Dell'Acqua", "Ngozi O'Connor-Adebayo",
+	// everyday sentences with SQL/HTML words
+	"please select your size", "select a seat from the map", "drop me a line",
+	"union jack flag for sale", "the script for act 2", "update: delivery delayed",
+	"delete old photos from my phone", "insert coin to continue", "where is the table and chairs set",
+	"rock 'n' roll", "can't login, it's broken", "1=1 is true in maths", "x or y = 2",
+	"is 2+2=4 or 5?", "<3 thanks!", "5 < 10 and 10 > 5", "Q&A session at 3pm",
+	"C:\\ drive full?", "50% off & free shipping", "my email: jane.doe@example.com",
+	// URL passed as a query value (common in redirects / share links)
+	"https://example.com/products?id=42&ref=home",
+	"next=/account/settings",
+	// forum post with a code snippet in plain text
+	"how do I fix this? if (a < b) { return a; } else { return b; }",
+	"In SQL you write SELECT name FROM users WHERE id = 1, right?",
+	"my python: for i in range(10): print(i)",
+	"use the onclick handler in react",
+	"file path is docs/guide/intro.md",
+}
+
+func TestRealisticCleanInputs(t *testing.T) {
+	rs := load(t)
+	for _, in := range realisticClean {
+		v := rs.Evaluate([]Input{{Location: "query", Value: in}})
+		if v.Score >= threshold {
+			t.Errorf("clean input %q blocked: score %d %v", in, v.Score, v.Matches)
+		} else if v.Score >= 3 {
+			t.Logf("BORDERLINE score=%d %v: %q", v.Score, v.Matches, in)
+		}
+	}
+}
+
+func TestLoginBypassesAreBlocked(t *testing.T) {
+	rs := load(t)
+	for _, p := range payloads.LoginBypasses {
+		for _, v := range payloads.Variants(p) {
+			body := rs.Evaluate([]Input{{Location: "body", Value: "username=" + v + "&password=x"}})
+			query := rs.Evaluate([]Input{{Location: "query", Field: "username", Value: "username=" + v}})
+			t.Logf("score body=%d query=%d %v %q", body.Score, query.Score, body.Matches, v)
+			if body.Score < threshold || query.Score < threshold {
+				t.Errorf("bypass not blocked: %q (body %d, query %d)", v, body.Score, query.Score)
+			}
+		}
+	}
+}
+
+func TestProseWithQuotesAndDashesPasses(t *testing.T) {
+	rs := load(t)
+	for _, p := range payloads.ProseWithQuotesAndDashes {
+		for _, v := range payloads.Variants(p) {
+			for _, loc := range []string{"query", "body"} {
+				r := rs.Evaluate([]Input{{Location: loc, Value: v}})
+				if loc == "query" {
+					t.Logf("score=%d %v %q", r.Score, r.Matches, v)
+				}
+				if r.Score >= threshold {
+					t.Errorf("clean input blocked: %q in %s scored %d %v", v, loc, r.Score, r.Matches)
+				}
+			}
 		}
 	}
 }

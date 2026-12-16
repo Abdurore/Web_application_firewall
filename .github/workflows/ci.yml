@@ -2,6 +2,7 @@ name: CI
 on: [push, pull_request]
 jobs:
   gateway:
+    name: gateway unit tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -15,4 +16,125 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
+      - run: go vet -tags integration ./...
       - run: go test -race ./...
+
+  integration:
+    name: gateway integration tests (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: sentinel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://sentinel:ci-only-password@localhost:5432/sentinel_test?sslmode=disable
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - run: go test -race -tags integration -count=1 ./internal/store/...
+
+  dashboard:
+    name: dashboard (typecheck, lint, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22" # jsdom 31 (test environment) needs >= 22.22.2
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: "build with a canary token, then prove it is not in the bundle"
+        run: |
+          CANARY="ci-canary-$(openssl rand -hex 16)"
+          ADMIN_TOKEN="$CANARY" npm run build
+          if grep -rIl -e "$CANARY" -e "Bearer" dist/; then
+            echo "admin token (or an auth header) leaked into the browser bundle"; exit 1
+          fi
+          echo "no token in dist/"
+
+  scripts:
+    name: shell script checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n scripts/generate-traffic.sh
+      - run: bash -n scripts/smoke-test.sh
+      - name: traffic script refuses non-local targets
+        run: |
+          for t in http://example.com http://localhost:8080@evil.com "http://localhost?@evil.com" \
+                   http://127.0.0.1.evil.com https://127.0.0.1 http://10.0.0.5:8080; do
+            if TARGET="$t" bash scripts/generate-traffic.sh 1; then
+              echo "script accepted a non-local target: $t"; exit 1
+            fi
+          done
+
+      - name: smoke test refuses non-local targets
+        run: |
+          for t in http://example.com http://localhost:8080@evil.com "http://localhost?@evil.com" \
+                   http://127.0.0.1.evil.com https://127.0.0.1 http://10.0.0.5:8080; do
+            for var in GATEWAY DASHBOARD; do
+              if env "$var=$t" WAIT=0 bash scripts/smoke-test.sh; then
+                echo "script accepted a non-local target: $var=$t"; exit 1
+              fi
+            done
+          done
+
+  e2e:
+    name: end-to-end login bypass (gateway + demo site)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - name: start demo site (localhost only, CI runner)
+        working-directory: demo-site
+        run: |
+          npm install --omit=dev
+          nohup node server.js > demo.log 2>&1 &
+      - name: "start gateway (no database needed: it keeps protecting while storage is down)"
+        working-directory: gateway
+        env:
+          DATABASE_URL: postgres://none@127.0.0.1:1/none?sslmode=disable
+          ADMIN_TOKEN: ci-only-admin-token-0123456789abcdef
+          UPSTREAM_URL: http://127.0.0.1:3000
+          PROXY_ADDR: 127.0.0.1:8080
+          WAF_RULES_FILE: rules.yaml
+        run: |
+          go build -o gw ./cmd/gateway
+          nohup ./gw > gw.log 2>&1 &
+      - name: wait for both
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:3000/health >/dev/null && curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0
+            sleep 1
+          done
+          echo "services did not start"; cat demo-site/demo.log gateway/gw.log; exit 1
+      - run: DEMO=http://127.0.0.1:3000 bash scripts/e2e-login-bypass.sh
