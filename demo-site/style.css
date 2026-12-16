@@ -1,0 +1,64 @@
+/* The only stylesheet of the demo shop. No web fonts, no CDN. */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #1f2933;
+  background: #f6f4ef;
+  overflow-wrap: anywhere; /* long search text must not widen the page on a phone */
+}
+a { color: #0b5c8a; }
+
+.banner {
+  padding: 10px 16px;
+  text-align: center;
+  font-weight: 600;
+  color: #5c0a0a;
+  background: #fde3e1;
+  border-bottom: 2px solid #b42318;
+}
+.banner a { color: inherit; }
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  background: #fff;
+  border-bottom: 1px solid #e3ded3;
+}
+.brand { font-size: 1.25rem; font-weight: 700; color: inherit; text-decoration: none; }
+nav { display: flex; gap: 18px; }
+
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+h1 { margin: 0 0 12px; font-size: 1.6rem; }
+h2 { margin: 0 0 4px; font-size: 1.05rem; }
+
+.products {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+.products li, .card {
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #e3ded3;
+  border-radius: 8px;
+}
+.products p { margin: 0; color: #52606d; }
+
+form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+form.stack { flex-direction: column; align-items: stretch; max-width: 360px; }
+label { display: flex; flex-direction: column; gap: 4px; flex: 1; font-weight: 600; }
+input, button { font: inherit; padding: 10px 12px; border-radius: 6px; }
+input { width: 100%; border: 1px solid #9aa5b1; background: #fff; }
+button { border: 0; color: #fff; background: #0b5c8a; cursor: pointer; }
+
+/* SQL errors from the (deliberately) broken login query. */
+pre { white-space: pre-wrap; padding: 12px; background: #fff; border: 1px solid #e3ded3; }
+
+footer { padding: 24px 16px; text-align: center; font-size: 0.875rem; color: #52606d; }
