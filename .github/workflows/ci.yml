@@ -81,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash -n scripts/generate-traffic.sh
+      - run: bash -n scripts/smoke-test.sh
       - name: traffic script refuses non-local targets
         run: |
           for t in http://example.com http://localhost:8080@evil.com "http://localhost?@evil.com" \
@@ -88,6 +89,17 @@ jobs:
             if TARGET="$t" bash scripts/generate-traffic.sh 1; then
               echo "script accepted a non-local target: $t"; exit 1
             fi
+          done
+
+      - name: smoke test refuses non-local targets
+        run: |
+          for t in http://example.com http://localhost:8080@evil.com "http://localhost?@evil.com" \
+                   http://127.0.0.1.evil.com https://127.0.0.1 http://10.0.0.5:8080; do
+            for var in GATEWAY DASHBOARD; do
+              if env "$var=$t" WAIT=0 bash scripts/smoke-test.sh; then
+                echo "script accepted a non-local target: $var=$t"; exit 1
+              fi
+            done
           done
 
   e2e:
