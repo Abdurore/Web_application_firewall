@@ -58,7 +58,7 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 
 ## 12-week roadmap
 - Weeks 1-2: gateway, normalisation, rule engine (SQLi, XSS, path traversal), demo site, logging. **(session 1 = done)**
-- Weeks 3-4: Postgres events, admin API + SSE **(session 2 = backend done)**, React dashboard (live feed, charts, event log) **(session 4 = done; Docker/nginx untested)**.
+- Weeks 3-4: Postgres events, admin API + SSE **(session 2 = backend done)**, React dashboard (live feed, charts, event log) **(session 4 = done; Docker stack verified on Windows Docker Desktop)**.
 - Weeks 5-6: Redis rate limiting, auto-ban, brute-force protection, rule management UI, admin login.
 - Weeks 7-8: Python anomaly scorer, trained on a public HTTP attack dataset (confirm licence first).
 - Weeks 9-10: attack test suite, measured detection and false-positive rates, CI, hardening.
@@ -68,6 +68,8 @@ A web application firewall (WAF) with a live dashboard, built as a university se
 ## Commands
 - Everything: `cp .env.example .env && docker compose up --build` (set POSTGRES_PASSWORD and ADMIN_TOKEN first)
 - Traffic: `scripts/generate-traffic.sh 5` (localhost only)
+- Smoke test (stack must be running): `scripts/smoke-test.sh`
+- Newcomer run guide: `docs/GUIDE.md`. Scripts must run on bash 3.2 (macOS).
 - Integration tests: `DATABASE_URL=... go test -race -tags integration ./internal/store`
 - Go tests: `cd gateway && go test -race ./...` (also `gofmt -l .` and `go vet ./...`, which CI enforces)
 - Dashboard: `cd dashboard && npm ci && npm run typecheck && npm run lint && npm test && npm run build`; dev server `npm run dev` (needs `ADMIN_TOKEN` in `dashboard/.env`)

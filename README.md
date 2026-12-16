@@ -4,6 +4,8 @@ A web application firewall that sits in front of a website, inspects every reque
 
 > **WARNING: `demo-site/` is deliberately vulnerable** (SQL injection, reflected XSS, path traversal). It exists only as a protected target and practice site. Docker Compose publishes no host port for it. Never deploy or expose it publicly.
 
+**New to the project? Follow the step-by-step [run guide](docs/GUIDE.md)** (Docker or native, demo script, troubleshooting).
+
 ## Quick start
 
 ```bash
@@ -23,6 +25,11 @@ curl -i --data-urlencode "username=admin' OR 1=1--" -d "password=x" http://127.0
 curl -i "http://127.0.0.1:8080/search?q=<script>alert(1)</script>"
 curl -i "http://127.0.0.1:8080/file?name=../secret/flag.txt"
 curl -i "http://127.0.0.1:8080/file?name=..%252fsecret%252fflag.txt"   # double-encoded
+```
+
+Check a running stack (prints PASS/FAIL, localhost targets only):
+```bash
+scripts/smoke-test.sh
 ```
 
 Generate a mix of clean and attack traffic (localhost targets only):
@@ -126,7 +133,7 @@ Honest list, kept up to date. Scores below are measured by the rule tests (thres
 
 This is a deliberate trade-off: `admin'--` and `admin'#` are real login bypasses (5 of the 8 textbook payloads in `internal/payloads` log in to the demo site without a password), so a quote directly followed by a SQL comment marker is blocked. Narrowing it (e.g. ignoring `'#` followed by a digit) would reopen the bypass, because the attacker chooses what follows the `#`. A site whose users legitimately post SQL (a programming forum) would need per-path rule `targets` or `detect` mode for those paths. Rule scoping per path is not implemented yet.
 
-**2. Nothing has been tested in Docker yet.** The Dockerfiles, `docker-compose.yml` (health checks, start order, the admin port mapping, the `rules.yaml` bind mount for hot reload, `stop_grace_period` flushing) and the dashboard's nginx config (token injection, SSE without buffering, Host check, GET-only) have never been run: development had no Docker daemon, and in session 4 Docker Hub rate-limited the build (HTTP 429). Everything else was verified natively (Go, Node 22, PostgreSQL 16 on one machine) and in GitHub Actions (unit, integration against a Postgres service container, end-to-end gateway + demo site). See the checklist in `CLAUDE.md` / the session reports before relying on `docker compose up`.
+**2. Docker has been checked on one machine only.** The full Compose stack (dashboard included) was run and tested on Windows 11 with Docker Desktop, not on macOS or Linux, and CI does not build the images. A blocked page can also produce a second blocked event: the browser requests `/favicon.ico` with the attack URL as `Referer`, which the WAF inspects.
 
 **3. Pattern matching is a speed bump, not a guarantee.** Normalisation defeats common encodings (URL, double URL, HTML entities, case, `/**/`), but a regex WAF can always be bypassed by a payload shaped differently from every rule. Defence in depth still requires fixing the application (parameterised queries, output escaping, path checks). Measured detection and false-positive rates come in weeks 9-10.
 

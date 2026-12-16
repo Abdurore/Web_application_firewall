@@ -269,3 +269,8 @@ Mock Service Worker (`msw`) intercepts `fetch` at the network layer, so tests ru
 
 The XSS test feeds `<img src=x onerror=…><script>…</script>` as an excerpt and checks it appears as visible text, with no `img` or `script` element created. React escapes text children; the danger is only `dangerouslySetInnerHTML`, which a lint rule bans.
 
+## Why nginx looks the gateway up again
+**What:** the dashboard's nginx config sets `resolver 127.0.0.11` (Docker's internal DNS) and passes the gateway address to `proxy_pass` through a variable.
+
+**Why:** containers talk to each other by name, but the IP behind a name can change when a container is recreated, for example when you change `WAF_MODE` and run `docker compose up -d`. With a plain `proxy_pass http://gateway:9090;` nginx looks the name up once, at start-up, and keeps the old IP. The dashboard then shows "API down" until nginx is restarted. A variable makes nginx resolve the name while handling requests, caching the answer for 5 seconds.
+
