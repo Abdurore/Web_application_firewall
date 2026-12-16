@@ -55,7 +55,8 @@ attacks=(
   "etc-passwd|GET|/file?name=%2Fetc%2Fpasswd|"
 )
 
-declare -A tally=()
+# One "kind status" line per request. (No associative array: macOS ships bash 3.2.)
+results=""
 send() {
   local label method path body code
   IFS='|' read -r label method path body <<<"$1"
@@ -64,7 +65,7 @@ send() {
   else
     code=$(curl -s -o /dev/null -w '%{http_code}' "$TARGET$path" || echo "ERR")
   fi
-  tally["$2 $code"]=$(( ${tally["$2 $code"]:-0} + 1 ))
+  results+="$2 $code"$'\n'
 }
 
 echo "Sending $ROUNDS round(s) to $TARGET ..."
@@ -74,4 +75,4 @@ for ((i = 1; i <= ROUNDS; i++)); do
 done
 
 echo "Results (kind status: count). Expect clean -> 200, attack -> 403 in block mode:"
-for k in "${!tally[@]}"; do echo "  $k: ${tally[$k]}"; done | sort
+printf '%s' "$results" | sort | uniq -c | awk '{ print "  " $2 " " $3 ": " $1 }'
